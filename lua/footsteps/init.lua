@@ -1,49 +1,52 @@
 local M = {}
 
-local jumplist = {}
-local current_pos = 1
+local entry = require("footsteps.entry")
 
-function M.add_step()
-    local pos = {
-        line = vim.api.nvim_win_get_cursor(0)[1],
-        col = vim.api.nvim_win_get_cursor(0)[2],
-        bufnr = vim.api.nvim_win_get_buf(0)
-    }
+local gdlist = {}
 
-    if #jumplist == 0 or not M._positions_equal(jumplist[#jumplist], pos) then
-        jumplist = vim.list_slice(jumplist, 1, current_pos)
-        table.insert(jumplist, pos)
-        current_pos = #jumplist + 1
-    end
+function M.jump_and_mark(jump_callback)
+    -- jump_callback()
+
+    local params = vim.lsp.util.make_position_params(0, 'utf-8')
+    vim.lsp.buf_request(
+        0,
+        "textDocument/definition",
+        params,
+        function(err, result, ctx, config)
+            if err ~= nil or result == nil then
+                return
+            end
+
+            vim.lsp.handlers["textDocument/definition"](err, result, ctx, config)
+
+            local filename = vim.uri_to_fname(result[1].targetUri)
+            local targetRange = result[1].targetRange;
+
+            local function_name = vim.api.nvim_buf_get_text(
+                0,
+                targetRange.start.line,
+                targetRange.start.character,
+                targetRange["end"].line,
+                targetRange["end"].character,
+                {}
+            )[1]
+
+            local pos = entry.mkentry(
+                filename,
+                targetRange.start.line,
+                targetRange.start.character,
+                function_name
+            )
+            table.insert(gdlist, pos)
+        end
+    )
 end
 
-function M._positions_equal(pos1, pos2)
-    return pos1.line == pos2.line and
-            pos1.col == pos2.col and
-            pos1.bufnr == pos2.bufnr
+function M.to_qf()
+    vim.fn.setqflist(gdlist, 'r')
 end
 
-function M.jump_backwards()
-    if current_pos > 1 then
-        current_pos = current_pos - 1
-        M._goto_position(jumplist[current_pos])
-    end
-end
-
-function M.jump_forward()
-    if current_pos < #jumplist then
-        current_pos = current_pos + 1
-        M._goto_position(jumplist[current_pos])
-    end
-end
-
-function M._goto_position(pos)
-    if pos.bufnr ~= vim.api.nvim_win_get_buf(0) then
-        vim.api.nvim_win_set_buf(0, pos.bufnr)
-    end
-
-
-    vim.api.nvim_win_set_cursor(0, {pos.line, pos.col})
-end
+vim.keymap.set("n", "<leader>og", function() M.jump_and_mark(vim.lsp.buf.definition) end)
+vim.keymap.set("n", "<leader>of", M.to_qf)
 
 return M
